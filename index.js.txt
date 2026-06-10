@@ -1,0 +1,229 @@
+// ============================================
+// BOT DE MÚSICA PARA DISCORD - VERSÃO SIMPLES
+// ============================================
+
+const { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { DisTube } = require('distube');
+const { YtDlpPlugin } = require('@distube/yt-dlp');
+require('dotenv').config();
+
+// Criar o cliente do Discord
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildVoiceStates,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent
+    ]
+});
+
+// Configurar o player de música
+const distube = new DisTube(client, {
+    leaveOnEmpty: false,
+    leaveOnFinish: false,
+    leaveOnStop: true,
+    youtubeDL: true,
+    plugins: [new YtDlpPlugin()]
+});
+
+// ========== QUANDO O BOT FICAR ONLINE ==========
+client.once('ready', () => {
+    console.log(`✅ Bot online! Nome: ${client.user.tag}`);
+    console.log(`🎵 O bot está pronto para tocar músicas!`);
+    client.user.setActivity('/play | BOT DE MÚSICA', { type: 'LISTENING' });
+});
+
+// ========== COMANDOS DE TEXTO (COM PREFIXO !) ==========
+client.on('messageCreate', async (message) => {
+    // Ignorar mensagens do próprio bot ou de outros bots
+    if (message.author.bot) return;
+    
+    // Verificar se o comando começa com !
+    if (!message.content.startsWith('!')) return;
+    
+    // Separar o comando dos argumentos
+    const args = message.content.slice(1).split(' ');
+    const command = args.shift().toLowerCase();
+    
+    // Verificar se o usuário está em um canal de voz
+    const voiceChannel = message.member?.voice.channel;
+    if (!voiceChannel && command !== 'help') {
+        return message.reply('❌ Você precisa entrar em um canal de voz primeiro!');
+    }
+    
+    // ===== COMANDO PLAY =====
+    if (command === 'play') {
+        if (!args.length) {
+            return message.reply('🎵 Uso: `!play <nome da música ou URL>`');
+        }
+        
+        const query = args.join(' ');
+        await message.reply(`🔍 Buscando: **${query}**...`);
+        
+        try {
+            await distube.play(voiceChannel, query, {
+                member: message.member,
+                textChannel: message.channel
+            });
+        } catch (error) {
+            message.reply(`❌ Erro: ${error.message}`);
+        }
+    }
+    
+    // ===== COMANDO PAUSE =====
+    if (command === 'pause') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue) return message.reply('❌ Nada está tocando!');
+        
+        await distube.pause(message.guild.id);
+        message.reply('⏸️ Música pausada!');
+    }
+    
+    // ===== COMANDO RESUME =====
+    if (command === 'resume') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue) return message.reply('❌ Nada está tocando!');
+        
+        await distube.resume(message.guild.id);
+        message.reply('▶️ Música retomada!');
+    }
+    
+    // ===== COMANDO SKIP =====
+    if (command === 'skip') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue) return message.reply('❌ Nada está tocando!');
+        
+        await distube.skip(message.guild.id);
+        message.reply('⏭️ Música pulada!');
+    }
+    
+    // ===== COMANDO STOP =====
+    if (command === 'stop') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue) return message.reply('❌ Nada está tocando!');
+        
+        await distube.stop(message.guild.id);
+        message.reply('⏹️ Música parada e fila limpa!');
+    }
+    
+    // ===== COMANDO QUEUE (FILA) =====
+    if (command === 'queue') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue || queue.songs.length === 0) {
+            return message.reply('📭 Fila vazia! Use `!play` para adicionar músicas.');
+        }
+        
+        let queueText = `**📋 FILA DE MÚSICAS**\n\n`;
+        queueText += `🎵 **Tocando agora:** ${queue.songs[0].name}\n\n`;
+        queueText += `**Próximas músicas:**\n`;
+        
+        for (let i = 1; i < Math.min(queue.songs.length, 6); i++) {
+            queueText += `${i}. ${queue.songs[i].name}\n`;
+        }
+        
+        if (queue.songs.length > 6) {
+            queueText += `\n... e mais ${queue.songs.length - 6} música(s)`;
+        }
+        
+        message.channel.send(queueText);
+    }
+    
+    // ===== COMANDO VOLUME =====
+    if (command === 'volume') {
+        if (!args.length) return message.reply('🔊 Uso: `!volume <0-100>`');
+        
+        const volume = parseInt(args[0]);
+        if (isNaN(volume) || volume < 0 || volume > 100) {
+            return message.reply('❌ Volume deve ser entre 0 e 100!');
+        }
+        
+        await distube.setVolume(message.guild.id, volume);
+        message.reply(`🔊 Volume ajustado para **${volume}%**`);
+    }
+    
+    // ===== COMANDO LOOP =====
+    if (command === 'loop') {
+        const mode = args[0] || 'queue';
+        let loopMode;
+        
+        if (mode === 'off') loopMode = 0;
+        else if (mode === 'song') loopMode = 1;
+        else if (mode === 'queue') loopMode = 2;
+        else return message.reply('❌ Opções: off, song, queue');
+        
+        await distube.setRepeatMode(message.guild.id, loopMode);
+        
+        const modeText = loopMode === 0 ? 'desativado' : (loopMode === 1 ? 'música atual' : 'fila');
+        message.reply(`🔄 Loop ${modeText === 'desativado' ? 'desativado' : `ativado: ${modeText}`}`);
+    }
+    
+    // ===== COMANDO NOW PLAYING =====
+    if (command === 'np' || command === 'nowplaying') {
+        const queue = distube.getQueue(message.guild.id);
+        if (!queue) return message.reply('❌ Nada está tocando!');
+        
+        const song = queue.songs[0];
+        const embed = new EmbedBuilder()
+            .setColor(0xFF69B4)
+            .setTitle('🎵 TOCANDO AGORA')
+            .setDescription(`**${song.name}**`)
+            .addFields(
+                { name: '⏱️ Duração', value: song.formattedDuration, inline: true },
+                { name: '👤 Pedido por', value: song.user.username, inline: true }
+            )
+            .setThumbnail(song.thumbnail);
+        
+        message.channel.send({ embeds: [embed] });
+    }
+    
+    // ===== COMANDO HELP =====
+    if (command === 'help') {
+        const helpText = `
+**🎵 COMANDOS DO BOT DE MÚSICA**
+
+\`!play <música>\` - Tocar uma música
+\`!pause\` - Pausar a música
+\`!resume\` - Retomar a música
+\`!skip\` - Pular para próxima música
+\`!stop\` - Parar e limpar fila
+\`!queue\` - Ver a fila de músicas
+\`!volume <0-100>\` - Ajustar volume
+\`!loop [off/song/queue]\` - Ativar loop
+\`!np\` - Ver música atual
+
+**Exemplo:** \`!play bohemian rhapsody\`
+        `;
+        message.channel.send(helpText);
+    }
+});
+
+// ========== EVENTOS DO PLAYER ==========
+distube.on('playSong', (queue, song) => {
+    const embed = new EmbedBuilder()
+        .setColor(0xFF69B4)
+        .setTitle('🎵 TOCANDO AGORA')
+        .setDescription(`**${song.name}**`)
+        .addFields(
+            { name: '⏱️ Duração', value: song.formattedDuration, inline: true },
+            { name: '👤 Pedido por', value: song.user.username, inline: true }
+        )
+        .setThumbnail(song.thumbnail);
+    
+    queue.textChannel.send({ embeds: [embed] });
+});
+
+distube.on('addSong', (queue, song) => {
+    queue.textChannel.send(`✅ **${song.name}** foi adicionado à fila!`);
+});
+
+distube.on('finish', (queue) => {
+    queue.textChannel.send('🏁 **Fila terminada!** Use `!play` para adicionar mais músicas.');
+});
+
+distube.on('error', (channel, error) => {
+    console.error('Erro:', error);
+    if (channel) channel.send(`❌ Erro: ${error.message}`);
+});
+
+// ========== INICIAR O BOT ==========
+client.login(process.env.DISCORD_TOKEN);
